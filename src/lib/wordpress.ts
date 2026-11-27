@@ -309,7 +309,7 @@ export async function fetchGoogleSheetDramas(): Promise<DramaItem[]> {
   try {
     const url = GOOGLE_SHEET_CSV_URL;
     const res = await fetch(url, {
-      cache: "no-store",
+      next: { revalidate: 60 },
     });
 
     if (!res.ok) {

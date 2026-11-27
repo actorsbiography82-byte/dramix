@@ -277,8 +277,8 @@ export default function Header({ adCode728x90 }: HeaderProps) {
             <div className="relative" ref={themeDropdownRef}>
               <button
                 onClick={() => setThemeDropdownOpen(!themeDropdownOpen)}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-white/10 transition-all focus:outline-none focus:ring-2 focus:ring-red-500/50"
-                title={`Current theme: ${theme} (${resolvedTheme})`}
+                className="flex items-center gap-1.5 p-2 sm:px-2.5 sm:py-1.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-white/10 transition-all focus:outline-none focus:ring-2 focus:ring-red-500/50"
+                title={`Theme: ${theme.charAt(0).toUpperCase() + theme.slice(1)} (Active: ${resolvedTheme})`}
                 aria-label="Toggle Theme Menu"
               >
                 {theme === "light" && (
@@ -311,9 +311,6 @@ export default function Header({ adCode728x90 }: HeaderProps) {
                     />
                   </svg>
                 )}
-                <span className="hidden sm:inline capitalize text-[11px] font-semibold">
-                  {theme}
-                </span>
                 <svg
                   className={`w-3 h-3 text-slate-400 transition-transform duration-200 ${
                     themeDropdownOpen ? "rotate-180" : ""
