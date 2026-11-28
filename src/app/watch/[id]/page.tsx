@@ -1,10 +1,8 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import {
   getPostById,
   getPosts,
   extractYouTubeId,
-  type WordPressPost,
 } from "../../../lib/wordpress";
 import WatchClient from "./WatchClient";
 
@@ -38,6 +36,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return {
     title,
     description,
+    alternates: {
+      canonical: `/watch/${id}`,
+    },
     openGraph: {
       title,
       description,
@@ -69,18 +70,38 @@ export default async function WatchPage({ params }: Props) {
     post?.excerpt?.rendered?.trim() ||
     "Watch this full drama episode online in HD quality on DRAMIX.";
 
+  const thumbnailUrl =
+    post?._embedded?.["wp:featuredmedia"]?.[0]?.source_url ||
+    (videoId
+      ? `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`
+      : "https://dramix.dpdns.org/favicon.ico");
+
   const videoSchema = post
     ? {
         "@context": "https://schema.org",
         "@type": "VideoObject",
         name: rawTitle,
         description: rawDescription,
-        thumbnailUrl: [
-          post._embedded?.["wp:featuredmedia"]?.[0]?.source_url ||
-            (videoId ? `https://img.youtube.com/vi/${videoId}/hqdefault.jpg` : "https://dramix.dpdns.org/favicon.ico"),
-        ],
+        thumbnailUrl: [thumbnailUrl],
         uploadDate: post.date || new Date().toISOString(),
         embedUrl: videoId ? `https://www.youtube-nocookie.com/embed/${videoId}` : undefined,
+      }
+    : null;
+
+  const episodeSchema = post
+    ? {
+        "@context": "https://schema.org",
+        "@type": "TVEpisode",
+        name: rawTitle,
+        description: rawDescription,
+        partOfSeries: post.seriesName
+          ? {
+              "@type": "TVSeries",
+              name: post.seriesName,
+              url: `https://dramix.dpdns.org/drama/${post.seriesSlug || ""}`,
+            }
+          : undefined,
+        image: thumbnailUrl,
       }
     : null;
 
@@ -130,6 +151,12 @@ export default async function WatchPage({ params }: Props) {
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(videoSchema) }}
+        />
+      )}
+      {episodeSchema && (
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(episodeSchema) }}
         />
       )}
       {breadcrumbSchema && (

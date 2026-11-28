@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { getCategoryPosts } from "../../../lib/wordpress";
 import CategoryClient from "./CategoryClient";
 
@@ -28,6 +27,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return {
     title,
     description,
+    alternates: {
+      canonical: `/category/${slug}`,
+    },
     openGraph: {
       title,
       description,
@@ -71,11 +73,27 @@ export default async function CategoryPage({ params }: Props) {
     ],
   };
 
+  const itemListSchema = {
+    "@context": "https://schema.org",
+    "@type": "ItemList",
+    name: `${formattedTitle} Episodes`,
+    itemListElement: initialPosts.slice(0, 20).map((post, index) => ({
+      "@type": "ListItem",
+      position: index + 1,
+      name: post.title?.rendered ?? "Drama Episode",
+      url: `https://dramix.dpdns.org/watch/${post.id}`,
+    })),
+  };
+
   return (
     <>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbSchema) }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(itemListSchema) }}
       />
       <CategoryClient
         categorySlug={slug}

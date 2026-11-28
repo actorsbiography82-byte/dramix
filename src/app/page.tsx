@@ -6,6 +6,9 @@ export const metadata: Metadata = {
   title: "DRAMIX — Stream the World's Dramas in Full HD",
   description:
     "Stream top trending Pakistani, Turkish, Indian, and Korean drama series and latest episodes in breathtaking high definition. Free, fast, and updated daily.",
+  alternates: {
+    canonical: "/",
+  },
   openGraph: {
     title: "DRAMIX — Stream the World's Dramas in Full HD",
     description:
@@ -47,6 +50,18 @@ export default async function Page() {
     logo: "https://dramix.dpdns.org/favicon.ico",
   };
 
+  const itemListSchema = {
+    "@context": "https://schema.org",
+    "@type": "ItemList",
+    name: "Latest Drama Episodes",
+    itemListElement: initialPosts.slice(0, 16).map((post, index) => ({
+      "@type": "ListItem",
+      position: index + 1,
+      name: post.title?.rendered ?? "Drama Episode",
+      url: `https://dramix.dpdns.org/watch/${post.id}`,
+    })),
+  };
+
   return (
     <>
       <script
@@ -56,6 +71,10 @@ export default async function Page() {
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationSchema) }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(itemListSchema) }}
       />
       <HomeClient initialPosts={initialPosts} />
     </>

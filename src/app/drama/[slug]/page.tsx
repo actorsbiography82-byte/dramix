@@ -26,6 +26,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return {
     title,
     description,
+    alternates: {
+      canonical: `/drama/${slug}`,
+    },
     openGraph: {
       title,
       description,
@@ -108,6 +111,18 @@ export default async function DramaSeriesPage({ params }: Props) {
     ],
   };
 
+  const itemListSchema = {
+    "@context": "https://schema.org",
+    "@type": "ItemList",
+    name: `${series.title} Episodes`,
+    itemListElement: series.episodes.map((ep, index) => ({
+      "@type": "ListItem",
+      position: index + 1,
+      name: ep.title?.rendered ?? "Episode",
+      url: `https://dramix.dpdns.org/watch/${ep.id}`,
+    })),
+  };
+
   return (
     <div className="w-full min-h-screen bg-slate-50 dark:bg-[#0a0d14] text-slate-900 dark:text-white transition-colors duration-250">
       <script
@@ -117,6 +132,10 @@ export default async function DramaSeriesPage({ params }: Props) {
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbSchema) }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(itemListSchema) }}
       />
 
       {/* Series Hero Banner */}

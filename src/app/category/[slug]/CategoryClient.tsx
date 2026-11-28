@@ -23,7 +23,7 @@ export default function CategoryClient({
   initialPosts = [],
 }: CategoryClientProps) {
   const [posts, setPosts] = useState<WordPressPost[]>(initialPosts);
-  const [loading, setLoading] = useState(initialPosts.length === 0);
+  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     if (!categorySlug) return;
@@ -117,7 +117,7 @@ export default function CategoryClient({
           </span>
         </div>
 
-        {/* Loading Skeleton */}
+        {/* Loading Skeleton (Only shown if initial data was empty and client is re-fetching) */}
         {loading ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
             {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
@@ -141,7 +141,7 @@ export default function CategoryClient({
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   strokeWidth="1.5"
-                  d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"
+                  d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"
                 />
               </svg>
             </div>
@@ -186,6 +186,7 @@ export default function CategoryClient({
                           alt={post.title?.rendered ?? "Drama Episode"}
                           className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                           loading="lazy"
+                          decoding="async"
                         />
                       ) : (
                         <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-slate-900 to-black text-slate-500 font-bold text-sm tracking-wider">

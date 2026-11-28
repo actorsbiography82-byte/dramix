@@ -4,10 +4,16 @@ import Header from "../components/Header";
 import Footer from "../components/Footer";
 import { ThemeProvider } from "../context/ThemeContext";
 
+const BASE_URL = "https://dramix.dpdns.org";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(BASE_URL),
   title: "DRAMIX — Stream the World's Dramas in Full HD",
   description:
     "Stream top trending Pakistani, Turkish, Indian, and Korean drama series and latest episodes in breathtaking high definition.",
+  alternates: {
+    canonical: "/",
+  },
   icons: {
     icon: "/favicon.ico",
   },

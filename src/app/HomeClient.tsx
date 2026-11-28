@@ -86,7 +86,7 @@ interface HomeClientProps {
 
 export default function HomeClient({ initialPosts = [] }: HomeClientProps) {
   const [posts, setPosts] = useState<WordPressPost[]>(initialPosts);
-  const [loading, setLoading] = useState(initialPosts.length === 0);
+  const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [currentSlide, setCurrentSlide] = useState(0);
@@ -109,7 +109,7 @@ export default function HomeClient({ initialPosts = [] }: HomeClientProps) {
     return () => clearInterval(timer);
   }, []);
 
-  // Fetch or refresh latest posts client-side if initial server payload was empty
+  // Fetch or refresh latest posts client-side only if initial server payload was completely empty
   useEffect(() => {
     if (initialPosts.length > 0) return;
 
@@ -161,6 +161,8 @@ export default function HomeClient({ initialPosts = [] }: HomeClientProps) {
         <div className="absolute inset-0 z-0 overflow-hidden">
           {HERO_SLIDES.map((slide, index) => {
             const isActive = index === currentSlide;
+            const isFirst = index === 0;
+
             return (
               <div
                 key={slide.id}
@@ -172,6 +174,9 @@ export default function HomeClient({ initialPosts = [] }: HomeClientProps) {
                 <img
                   src={slide.image}
                   alt={slide.tag}
+                  loading={isFirst ? "eager" : "lazy"}
+                  decoding={isFirst ? "sync" : "async"}
+                  {...(isFirst ? { fetchPriority: "high" as const } : {})}
                   className={`w-full h-full object-cover transform duration-10000 transition-transform ease-out ${
                     isActive ? "scale-105" : "scale-100"
                   }`}
@@ -310,6 +315,8 @@ export default function HomeClient({ initialPosts = [] }: HomeClientProps) {
               <img
                 src={cat.image}
                 alt={cat.title}
+                loading="lazy"
+                decoding="async"
                 className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
               />
 
@@ -363,7 +370,7 @@ export default function HomeClient({ initialPosts = [] }: HomeClientProps) {
           </span>
         </div>
 
-        {/* Loading Skeleton */}
+        {/* Loading Skeleton (Only shown if initial data was empty and client is re-fetching) */}
         {loading ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
             {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
@@ -387,7 +394,7 @@ export default function HomeClient({ initialPosts = [] }: HomeClientProps) {
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   strokeWidth="1.5"
-                  d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"
+                  d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"
                 />
               </svg>
             </div>
@@ -445,6 +452,7 @@ export default function HomeClient({ initialPosts = [] }: HomeClientProps) {
                           alt={post.title?.rendered ?? "Drama Episode"}
                           className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                           loading="lazy"
+                          decoding="async"
                         />
                       ) : (
                         <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-slate-900 to-black text-slate-500 font-bold text-sm tracking-wider">
