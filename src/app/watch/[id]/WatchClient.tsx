@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import {
   getPostById,
-  getPosts,
   extractYouTubeId,
+  type PaginatedEpisodesResult,
   type WordPressPost,
 } from "../../../lib/wordpress";
 
@@ -13,17 +14,29 @@ interface WatchClientProps {
   id: string;
   initialPost: WordPressPost | null;
   initialRelatedPosts?: WordPressPost[];
+  initialHasMoreRelated?: boolean;
+  initialRelatedSeriesSlug?: string;
 }
 
 export default function WatchClient({
   id,
   initialPost,
   initialRelatedPosts = [],
+  initialHasMoreRelated = false,
+  initialRelatedSeriesSlug,
 }: WatchClientProps) {
   const [post, setPost] = useState<WordPressPost | null>(initialPost);
   const [relatedPosts, setRelatedPosts] = useState<WordPressPost[]>(initialRelatedPosts);
+  const [relatedPage, setRelatedPage] = useState<number>(1);
+  const [hasMoreRelated, setHasMoreRelated] = useState<boolean>(initialHasMoreRelated);
+  const [loadingMoreRelated, setLoadingMoreRelated] = useState<boolean>(false);
+  const [relatedSeriesSlug, setRelatedSeriesSlug] = useState<string | undefined>(
+    initialRelatedSeriesSlug
+  );
   const [loading, setLoading] = useState(!initialPost);
   const [copied, setCopied] = useState(false);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const loadingMoreRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (!id || initialPost) return;
@@ -32,18 +45,38 @@ export default function WatchClient({
     async function loadData() {
       setLoading(true);
       try {
-        const [currentPost, allPosts] = await Promise.all([
-          getPostById(id),
-          getPosts(),
-        ]);
+        const currentPost = await getPostById(id);
+        if (!isMounted) return;
+        setPost(currentPost);
 
-        if (isMounted) {
-          setPost(currentPost);
-          if (allPosts && currentPost) {
-            const others = allPosts
-              .filter((p) => String(p.id) !== String(currentPost.id))
-              .slice(0, 4);
-            setRelatedPosts(others);
+        if (currentPost) {
+          const params = new URLSearchParams({
+            excludeId: String(currentPost.id),
+            page: "1",
+            perPage: "12",
+          });
+          if (currentPost.seriesSlug) {
+            params.set("seriesSlug", currentPost.seriesSlug);
+          }
+
+          const res = await fetch(`/api/episodes?${params.toString()}`);
+          if (res.ok && isMounted) {
+            const data = (await res.json()) as PaginatedEpisodesResult;
+            if (data.episodes.length > 0) {
+              setRelatedPosts(data.episodes);
+              setHasMoreRelated(data.hasMore);
+              setRelatedSeriesSlug(currentPost.seriesSlug);
+            } else if (currentPost.seriesSlug) {
+              const fallbackRes = await fetch(
+                `/api/episodes?excludeId=${encodeURIComponent(String(currentPost.id))}&page=1&perPage=12`
+              );
+              if (fallbackRes.ok && isMounted) {
+                const fallbackData = (await fallbackRes.json()) as PaginatedEpisodesResult;
+                setRelatedPosts(fallbackData.episodes);
+                setHasMoreRelated(fallbackData.hasMore);
+                setRelatedSeriesSlug(undefined);
+              }
+            }
           }
         }
       } catch (error) {
@@ -61,6 +94,58 @@ export default function WatchClient({
       isMounted = false;
     };
   }, [id, initialPost]);
+
+  const handleLoadMoreRelated = useCallback(async () => {
+    if (!hasMoreRelated || loadingMoreRef.current || !post) return;
+    loadingMoreRef.current = true;
+    setLoadingMoreRelated(true);
+
+    try {
+      const nextPage = relatedPage + 1;
+      const params = new URLSearchParams({
+        excludeId: String(post.id),
+        page: String(nextPage),
+        perPage: "12",
+      });
+      if (relatedSeriesSlug) {
+        params.set("seriesSlug", relatedSeriesSlug);
+      }
+
+      const res = await fetch(`/api/episodes?${params.toString()}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as PaginatedEpisodesResult;
+
+      setRelatedPosts((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        const uniqueNext = data.episodes.filter((p) => !seen.has(p.id));
+        return [...prev, ...uniqueNext];
+      });
+      setRelatedPage(data.currentPage);
+      setHasMoreRelated(data.hasMore);
+    } catch (err) {
+      console.error("Error loading more episodes:", err);
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMoreRelated(false);
+    }
+  }, [hasMoreRelated, relatedPage, post, relatedSeriesSlug]);
+
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    if (!sentinel || !hasMoreRelated) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && hasMoreRelated && !loadingMoreRef.current) {
+          handleLoadMoreRelated();
+        }
+      },
+      { rootMargin: "240px 0px" }
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMoreRelated, handleLoadMoreRelated]);
 
   const handleShare = () => {
     if (typeof window !== "undefined") {

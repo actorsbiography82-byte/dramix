@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import {
   getPostById,
-  getPosts,
+  getEpisodesPaginated,
   extractYouTubeId,
 } from "../../../lib/wordpress";
 import WatchClient from "./WatchClient";
@@ -57,11 +57,28 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function WatchPage({ params }: Props) {
   const { id } = await params;
-  const [post, allPosts] = await Promise.all([getPostById(id), getPosts()]);
+  const post = await getPostById(id);
 
-  const relatedPosts = post
-    ? allPosts.filter((p) => String(p.id) !== String(post.id)).slice(0, 4)
-    : [];
+  const relatedResult = post
+    ? await getEpisodesPaginated({
+        seriesSlug: post.seriesSlug || undefined,
+        excludeId: post.id,
+        page: 1,
+        perPage: 12,
+      })
+    : { episodes: [], total: 0, totalPages: 1, currentPage: 1, hasMore: false };
+
+  // If the series only had this single episode, fall back to latest general episodes
+  const finalRelated =
+    post && relatedResult.episodes.length === 0
+      ? await getEpisodesPaginated({
+          excludeId: post.id,
+          page: 1,
+          perPage: 12,
+        })
+      : relatedResult;
+
+  const relatedPosts = finalRelated.episodes;
 
   const videoId = post ? extractYouTubeId(post.youtubeUrl || "") : "";
   const rawTitle = post?.title?.rendered ?? "Drama Episode";
@@ -169,6 +186,10 @@ export default async function WatchPage({ params }: Props) {
         id={id}
         initialPost={post}
         initialRelatedPosts={relatedPosts}
+        initialHasMoreRelated={finalRelated.hasMore}
+        initialRelatedSeriesSlug={
+          relatedResult.episodes.length > 0 ? post?.seriesSlug : undefined
+        }
       />
     </>
   );

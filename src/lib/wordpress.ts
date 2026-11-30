@@ -50,6 +50,38 @@ export interface WordPressCategory {
   parent: number;
 }
 
+export interface WordPressDramaSeriesTerm {
+  id: number;
+  count: number;
+  description: string;
+  link: string;
+  name: string;
+  slug: string;
+  taxonomy: string;
+  parent: number;
+}
+
+export interface SeasonInfo {
+  id?: number;
+  name: string;
+  slug: string;
+  seasonNumber?: number;
+  episodeCount: number;
+}
+
+export interface PaginatedEpisodesResult {
+  episodes: WordPressPost[];
+  total: number;
+  totalPages: number;
+  currentPage: number;
+  hasMore: boolean;
+}
+
+export const WP_BASE_URL =
+  process.env.NEXT_PUBLIC_WORDPRESS_URL ||
+  process.env.WORDPRESS_URL ||
+  "https://api.dramix.dpdns.org";
+
 export interface DramaItem {
   id: number;
   title: string;
@@ -490,6 +522,7 @@ export async function getCategoryBySlug(slug: string): Promise<WordPressCategory
 }
 
 export interface DramaSeries {
+  id?: number;
   title: string;
   slug: string;
   category: string;
@@ -500,6 +533,7 @@ export interface DramaSeries {
   meta_description?: string;
   episodeCount: number;
   episodes: WordPressPost[];
+  seasons?: SeasonInfo[];
 }
 
 /**
@@ -645,25 +679,84 @@ export async function getSeriesByCategory(categorySlug: string): Promise<DramaSe
 
 /**
  * Fetches a single drama series by its slug.
- * Supports direct match and fallback lookup so no sub-links 404.
+ * Checks WordPress `drama_series` taxonomy first, then falls back to Google Sheet / fallback data.
  */
 export async function getSeriesBySlug(seriesSlug: string): Promise<DramaSeries | null> {
-  const all = await getAllSeries();
   const target = seriesSlug.trim().toLowerCase();
 
-  // 1. Direct match on series slug or formatted title
+  // 1. Try WordPress `drama_series` parent term first
+  try {
+    const terms = await fetchWordPressDramaSeriesTerms();
+    if (terms.length > 0) {
+      const parentTerm = terms.find(
+        (t) => (!t.parent || t.parent === 0) && t.slug.toLowerCase() === target
+      );
+      if (parentTerm) {
+        const wpPostsRes = await fetchFromWordPress<WordPressPost[]>(
+          `posts?_embed&drama_series=${parentTerm.id}&per_page=12&page=1&orderby=date&order=desc`
+        );
+        const episodes = (wpPostsRes?.data || []).map(enrichWordPressPost);
+        const total =
+          parseInt(wpPostsRes?.headers.get("x-wp-total") || String(parentTerm.count || episodes.length), 10) ||
+          episodes.length;
+        const firstEp = episodes[0];
+        const catName = firstEp?.category || "Drama";
+        const catSlug = catName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+        const thumb =
+          firstEp?._embedded?.["wp:featuredmedia"]?.[0]?.source_url ||
+          (firstEp?.youtubeUrl ? `https://img.youtube.com/vi/${extractYouTubeId(firstEp.youtubeUrl)}/hqdefault.jpg` : "");
+
+        const seasons = terms
+          .filter((t) => t.parent === parentTerm.id)
+          .map((child) => {
+            const parsed = extractSeasonFromText(child.name) || extractSeasonFromText(child.slug);
+            return {
+              id: child.id,
+              name: child.name,
+              slug: parsed ? parsed.slug : child.slug,
+              seasonNumber: parsed?.number,
+              episodeCount: child.count || 0,
+            };
+          })
+          .sort((a, b) => (a.seasonNumber || 0) - (b.seasonNumber || 0));
+
+        return {
+          id: parentTerm.id,
+          title: parentTerm.name,
+          slug: parentTerm.slug,
+          category: catName,
+          categorySlug: catSlug,
+          thumbnail: thumb,
+          description: parentTerm.description || "",
+          metaDescription: parentTerm.description || "",
+          meta_description: parentTerm.description || "",
+          episodeCount: total,
+          episodes,
+          seasons,
+        };
+      }
+    }
+  } catch {
+    // Fall through to Google Sheet / fallback data
+  }
+
+  const all = await getAllSeries();
+
+  // 2. Direct match on series slug or formatted title
   let found = all.find(
     (s) => s.slug.toLowerCase() === target || s.title.toLowerCase().replace(/[^a-z0-9]+/g, "-") === target
   );
 
   if (found) {
+    const sorted = sortNewestFirst(found.episodes);
     return {
       ...found,
-      episodes: sortNewestFirst(found.episodes),
+      episodes: sorted,
+      seasons: found.seasons || extractSeasonsFromEpisodes(sorted),
     };
   }
 
-  // 2. Fuzzy match or episode match (e.g., if user accessed via "nakhuda-urdu-drama-episode-1")
+  // 3. Fuzzy match or episode match (e.g., if user accessed via "nakhuda-urdu-drama-episode-1")
   found = all.find(
     (s) =>
       target.startsWith(s.slug) ||
@@ -672,32 +765,360 @@ export async function getSeriesBySlug(seriesSlug: string): Promise<DramaSeries |
   );
 
   if (found) {
+    const sorted = sortNewestFirst(found.episodes);
     return {
       ...found,
-      episodes: sortNewestFirst(found.episodes),
+      episodes: sorted,
+      seasons: found.seasons || extractSeasonsFromEpisodes(sorted),
     };
   }
 
   return null;
 }
 
+export interface CategoryDropdownDrama {
+  id?: number;
+  title: string;
+  slug: string;
+  episodeCount: number;
+  thumbnail: string;
+  seasons: SeasonInfo[];
+}
+
 export interface CategoryDropdownItem {
+  id?: number;
   name: string;
   slug: string;
-  dramas: Array<{
-    title: string;
-    slug: string;
-    episodeCount: number;
-    thumbnail: string;
-  }>;
+  dramas: CategoryDropdownDrama[];
 }
 
 /**
- * Returns grouped data for header category dropdowns.
+ * Extracts season metadata from a title or term name (e.g., "Season 1", "S02").
+ */
+export function extractSeasonFromText(text: string): { label: string; number: number; slug: string } | null {
+  if (!text) return null;
+  const match =
+    text.match(/\bseason\s*0*(\d+)\b/i) ||
+    text.match(/\bs0*(\d+)(?:\b|e\d+)/i);
+  if (!match) return null;
+  const num = parseInt(match[1], 10);
+  if (Number.isNaN(num) || num <= 0) return null;
+  return {
+    label: `Season ${num}`,
+    number: num,
+    slug: String(num),
+  };
+}
+
+/**
+ * Normalizes a season query/slug (e.g. "1", "season-1", "Season 1") into a comparable key.
+ */
+export function normalizeSeasonKey(season: string): string {
+  if (!season) return "";
+  const trimmed = season.trim().toLowerCase();
+  const numMatch = trimmed.match(/^(?:season[-_\s]*)?0*(\d+)$/i);
+  if (numMatch) return numMatch[1];
+  return trimmed.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
+/**
+ * Safe WordPress REST API fetch with timeout so unreachable hosts fall back cleanly.
+ */
+async function fetchFromWordPress<T>(
+  endpoint: string,
+  timeoutMs = 3500
+): Promise<{ data: T; headers: Headers } | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const url = `${WP_BASE_URL.replace(/\/+$/, "")}/wp-json/wp/v2/${endpoint.replace(/^\/+/, "")}`;
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: "application/json" },
+      ...(typeof window === "undefined" ? { next: { revalidate: 60 } } : {}),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as T;
+    return { data, headers: res.headers };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Fetches all drama_series taxonomy terms (parent = Drama, child = Season) from WordPress.
+ */
+export async function fetchWordPressDramaSeriesTerms(): Promise<WordPressDramaSeriesTerm[]> {
+  const res = await fetchFromWordPress<WordPressDramaSeriesTerm[]>("drama_series?per_page=100");
+  return Array.isArray(res?.data) ? res.data : [];
+}
+
+/**
+ * Fetches all categories from WordPress REST API.
+ */
+export async function fetchWordPressCategories(): Promise<WordPressCategory[]> {
+  const res = await fetchFromWordPress<WordPressCategory[]>("categories?per_page=100");
+  return Array.isArray(res?.data) ? res.data : [];
+}
+
+/**
+ * Normalizes a WordPress post from wp-json/wp/v2/posts into DramaItem-compatible fields.
+ */
+function enrichWordPressPost(post: WordPressPost): WordPressPost {
+  const terms = post._embedded?.["wp:term"]?.flat() || [];
+  const catTerm = terms.find((t) => t.taxonomy === "category");
+  const seriesTerms = terms.filter((t) => t.taxonomy === "drama_series");
+  const parentSeries = seriesTerms.find((t) => !t.parent || t.parent === 0) || seriesTerms[0];
+
+  let youtubeUrl = post.youtubeUrl || "";
+  if (!youtubeUrl && post.content?.rendered) {
+    const ytMatch = post.content.rendered.match(
+      /(?:youtube\.com\/(?:embed\/|watch\?v=)|youtu\.be\/)([\w-]{11})/i
+    );
+    if (ytMatch) {
+      youtubeUrl = `https://www.youtube.com/watch?v=${ytMatch[1]}`;
+    }
+  }
+
+  return {
+    ...post,
+    category: post.category || catTerm?.name || "Drama",
+    seriesName: post.seriesName || parentSeries?.name || extractSeriesName(post.title?.rendered || ""),
+    seriesSlug: post.seriesSlug || parentSeries?.slug || extractSeriesSlug(post.title?.rendered || ""),
+    youtubeUrl,
+  };
+}
+
+/**
+ * Fetches episodes in paginated batches (default 12 per page) using WordPress REST API
+ * `per_page` & `page` parameters, with automatic fallback to Google Sheet / fallback data.
+ */
+export async function getEpisodesPaginated(options: {
+  seriesSlug?: string;
+  season?: string;
+  categorySlug?: string;
+  excludeId?: string | number;
+  page?: number;
+  perPage?: number;
+}): Promise<PaginatedEpisodesResult> {
+  const page = Math.max(1, options.page || 1);
+  const perPage = Math.max(1, Math.min(50, options.perPage || 12));
+
+  // 1. Try WordPress REST API first
+  try {
+    const queryParts = [
+      "_embed",
+      `per_page=${perPage}`,
+      `page=${page}`,
+      "orderby=date",
+      "order=desc",
+    ];
+
+    let canQueryWp = true;
+    let wpTermResolved = false;
+
+    if (options.seriesSlug) {
+      const terms = await fetchWordPressDramaSeriesTerms();
+      if (terms.length > 0) {
+        const targetSlug = options.seriesSlug.trim().toLowerCase();
+        const parentTerm = terms.find(
+          (t) => (!t.parent || t.parent === 0) && t.slug.toLowerCase() === targetSlug
+        );
+
+        if (parentTerm) {
+          wpTermResolved = true;
+          if (options.season) {
+            const targetSeasonKey = normalizeSeasonKey(options.season);
+            const childTerm = terms.find(
+              (t) =>
+                t.parent === parentTerm.id &&
+                (normalizeSeasonKey(t.slug) === targetSeasonKey ||
+                  normalizeSeasonKey(t.name) === targetSeasonKey ||
+                  t.slug.toLowerCase() === options.season!.toLowerCase())
+            );
+            queryParts.push(`drama_series=${childTerm ? childTerm.id : parentTerm.id}`);
+          } else {
+            queryParts.push(`drama_series=${parentTerm.id}`);
+          }
+        } else {
+          canQueryWp = false;
+        }
+      } else {
+        canQueryWp = false;
+      }
+    }
+
+    if (canQueryWp && options.categorySlug) {
+      const cats = await fetchWordPressCategories();
+      if (cats.length > 0) {
+        const targetKey = normalizeCategoryKey(options.categorySlug);
+        const cat = cats.find(
+          (c) =>
+            c.slug.toLowerCase() === options.categorySlug!.toLowerCase() ||
+            normalizeCategoryKey(c.name) === targetKey
+        );
+        if (cat) {
+          queryParts.push(`categories=${cat.id}`);
+          wpTermResolved = true;
+        }
+      }
+    }
+
+    if (canQueryWp && options.excludeId !== undefined) {
+      queryParts.push(`exclude=${encodeURIComponent(String(options.excludeId))}`);
+    }
+
+    // Only hit WP posts endpoint if WP is reachable (terms/cats resolved or no filter required)
+    if (canQueryWp && (wpTermResolved || (!options.seriesSlug && !options.categorySlug))) {
+      const wpRes = await fetchFromWordPress<WordPressPost[]>(`posts?${queryParts.join("&")}`);
+      if (wpRes && Array.isArray(wpRes.data)) {
+        const total = parseInt(wpRes.headers.get("x-wp-total") || String(wpRes.data.length), 10) || wpRes.data.length;
+        const totalPages =
+          parseInt(wpRes.headers.get("x-wp-totalpages") || "1", 10) ||
+          Math.max(1, Math.ceil(total / perPage));
+        const episodes = wpRes.data.map(enrichWordPressPost);
+        return {
+          episodes,
+          total,
+          totalPages,
+          currentPage: page,
+          hasMore: page < totalPages,
+        };
+      }
+    }
+  } catch {
+    // Fall through to Google Sheet / fallback data
+  }
+
+  // 2. Fallback: filter and paginate local/Google Sheet series & posts
+  let pool: WordPressPost[] = [];
+
+  if (options.seriesSlug) {
+    const series = await getSeriesBySlug(options.seriesSlug);
+    pool = series ? series.episodes : [];
+  } else if (options.categorySlug) {
+    pool = await getCategoryPosts(options.categorySlug);
+  } else {
+    pool = await getPosts();
+  }
+
+  if (options.excludeId !== undefined) {
+    const ex = String(options.excludeId);
+    pool = pool.filter((p) => String(p.id) !== ex);
+  }
+
+  if (options.season) {
+    const targetSeasonKey = normalizeSeasonKey(options.season);
+    pool = pool.filter((ep) => {
+      const terms = ep._embedded?.["wp:term"]?.flat() || [];
+      const seasonTermMatch = terms.some(
+        (t) =>
+          t.taxonomy === "drama_series" &&
+          t.parent &&
+          t.parent > 0 &&
+          (normalizeSeasonKey(t.slug) === targetSeasonKey ||
+            normalizeSeasonKey(t.name) === targetSeasonKey)
+      );
+      if (seasonTermMatch) return true;
+
+      const parsed = extractSeasonFromText(ep.title?.rendered || "");
+      return parsed ? normalizeSeasonKey(parsed.slug) === targetSeasonKey : false;
+    });
+  }
+
+  const total = pool.length;
+  const totalPages = Math.max(1, Math.ceil(total / perPage));
+  const start = (page - 1) * perPage;
+  const episodes = pool.slice(start, start + perPage);
+
+  return {
+    episodes,
+    total,
+    totalPages,
+    currentPage: page,
+    hasMore: page < totalPages,
+  };
+}
+
+/**
+ * Extracts SeasonInfo[] for a series from its episodes (used when WP taxonomy is unavailable).
+ */
+export function extractSeasonsFromEpisodes(episodes: WordPressPost[]): SeasonInfo[] {
+  const seasonMap = new Map<number, SeasonInfo>();
+
+  for (const ep of episodes) {
+    const parsed = extractSeasonFromText(ep.title?.rendered || "");
+    if (parsed) {
+      const existing = seasonMap.get(parsed.number);
+      if (existing) {
+        existing.episodeCount += 1;
+      } else {
+        seasonMap.set(parsed.number, {
+          name: parsed.label,
+          slug: parsed.slug,
+          seasonNumber: parsed.number,
+          episodeCount: 1,
+        });
+      }
+    }
+  }
+
+  return Array.from(seasonMap.values()).sort(
+    (a, b) => (a.seasonNumber || 0) - (b.seasonNumber || 0)
+  );
+}
+
+/**
+ * Fetches seasons for a drama series slug from WordPress parent/child `drama_series` terms,
+ * falling back to episode title parsing if WordPress is unreachable.
+ */
+export async function getSeasonsForSeries(
+  seriesSlug: string,
+  fallbackEpisodes: WordPressPost[] = []
+): Promise<SeasonInfo[]> {
+  const terms = await fetchWordPressDramaSeriesTerms();
+  if (terms.length > 0) {
+    const targetSlug = seriesSlug.trim().toLowerCase();
+    const parentTerm = terms.find(
+      (t) => (!t.parent || t.parent === 0) && t.slug.toLowerCase() === targetSlug
+    );
+    if (parentTerm) {
+      const childTerms = terms
+        .filter((t) => t.parent === parentTerm.id)
+        .map((child) => {
+          const parsed = extractSeasonFromText(child.name) || extractSeasonFromText(child.slug);
+          return {
+            id: child.id,
+            name: child.name,
+            slug: parsed ? parsed.slug : child.slug,
+            seasonNumber: parsed?.number,
+            episodeCount: child.count || 0,
+          };
+        })
+        .sort((a, b) => {
+          if (a.seasonNumber !== undefined && b.seasonNumber !== undefined) {
+            return a.seasonNumber - b.seasonNumber;
+          }
+          return a.name.localeCompare(b.name, undefined, { numeric: true });
+        });
+
+      if (childTerms.length > 0) {
+        return childTerms;
+      }
+    }
+  }
+
+  return extractSeasonsFromEpisodes(fallbackEpisodes);
+}
+
+/**
+ * Returns grouped 3-tier data (Category -> Drama -> Seasons) for header dropdowns.
+ * Reads WordPress `categories` + parent/child `drama_series` taxonomy when available,
+ * and gracefully falls back to Google Sheet / fallback series data.
  */
 export async function getCategoryDropdownData(): Promise<Record<string, CategoryDropdownItem>> {
-  const seriesList = await getAllSeries();
-
   const knownCategories: Array<{ key: string; name: string; slug: string }> = [
     { key: "pakistani", name: "Pakistani Drama", slug: "pakistani-drama" },
     { key: "turkish", name: "Turkish Drama", slug: "turkish-drama" },
@@ -705,11 +1126,115 @@ export async function getCategoryDropdownData(): Promise<Record<string, Category
     { key: "korean", name: "Korean Drama", slug: "korean-drama" },
   ];
 
+  // 1. Try WordPress REST API (categories + drama_series parent/child terms)
+  try {
+    const [wpCategories, wpSeriesTerms, wpPostsRes] = await Promise.all([
+      fetchWordPressCategories(),
+      fetchWordPressDramaSeriesTerms(),
+      fetchFromWordPress<WordPressPost[]>("posts?_embed&per_page=100"),
+    ]);
+
+    if (wpCategories.length > 0 && wpSeriesTerms.length > 0) {
+      const parentDramas = wpSeriesTerms.filter((t) => !t.parent || t.parent === 0);
+      const childSeasonsByParent = new Map<number, SeasonInfo[]>();
+
+      for (const term of wpSeriesTerms) {
+        if (term.parent && term.parent > 0) {
+          const parsed = extractSeasonFromText(term.name) || extractSeasonFromText(term.slug);
+          const list = childSeasonsByParent.get(term.parent) || [];
+          list.push({
+            id: term.id,
+            name: term.name,
+            slug: parsed ? parsed.slug : term.slug,
+            seasonNumber: parsed?.number,
+            episodeCount: term.count || 0,
+          });
+          childSeasonsByParent.set(term.parent, list);
+        }
+      }
+
+      // Map drama_series term ID -> category IDs & thumbnail from embedded posts
+      const dramaToCatIds = new Map<number, Set<number>>();
+      const dramaToThumb = new Map<number, string>();
+
+      for (const post of wpPostsRes?.data || []) {
+        const embeddedTerms = post._embedded?.["wp:term"]?.flat() || [];
+        const postSeriesTerms = embeddedTerms.filter((t) => t.taxonomy === "drama_series");
+        const postCatIds = post.categories || [];
+        const thumb = post._embedded?.["wp:featuredmedia"]?.[0]?.source_url || "";
+
+        for (const st of postSeriesTerms) {
+          const rootDramaId = st.parent && st.parent > 0 ? st.parent : st.id;
+          if (!dramaToCatIds.has(rootDramaId)) {
+            dramaToCatIds.set(rootDramaId, new Set());
+          }
+          for (const cid of postCatIds) {
+            dramaToCatIds.get(rootDramaId)!.add(cid);
+          }
+          if (thumb && !dramaToThumb.has(rootDramaId)) {
+            dramaToThumb.set(rootDramaId, thumb);
+          }
+        }
+      }
+
+      const result: Record<string, CategoryDropdownItem> = {};
+      for (const cat of knownCategories) {
+        const wpCat = wpCategories.find(
+          (c) =>
+            c.slug.toLowerCase() === cat.slug ||
+            normalizeCategoryKey(c.name) === cat.key
+        );
+
+        const dramas: CategoryDropdownDrama[] = [];
+        if (wpCat) {
+          for (const dramaTerm of parentDramas) {
+            const catIds = dramaToCatIds.get(dramaTerm.id);
+            if (catIds && catIds.has(wpCat.id)) {
+              const seasons = (childSeasonsByParent.get(dramaTerm.id) || []).sort((a, b) => {
+                if (a.seasonNumber !== undefined && b.seasonNumber !== undefined) {
+                  return a.seasonNumber - b.seasonNumber;
+                }
+                return a.name.localeCompare(b.name, undefined, { numeric: true });
+              });
+
+              dramas.push({
+                id: dramaTerm.id,
+                title: dramaTerm.name,
+                slug: dramaTerm.slug,
+                episodeCount: dramaTerm.count || 0,
+                thumbnail: dramaToThumb.get(dramaTerm.id) || "",
+                seasons,
+              });
+            }
+          }
+        }
+
+        result[cat.slug] = {
+          id: wpCat?.id,
+          name: wpCat?.name || cat.name,
+          slug: cat.slug,
+          dramas,
+        };
+      }
+
+      // If at least one drama was mapped from WordPress, return WP result
+      if (Object.values(result).some((r) => r.dramas.length > 0)) {
+        return result;
+      }
+    }
+  } catch {
+    // Fall through to Google Sheet / fallback series data
+  }
+
+  // 2. Fallback: Group from Google Sheet / FALLBACK_DRAMAS
+  const seriesList = await getAllSeries();
   const result: Record<string, CategoryDropdownItem> = {};
 
   for (const cat of knownCategories) {
     const matching = seriesList.filter(
-      (s) => normalizeCategoryKey(s.category) === cat.key || normalizeCategoryKey(s.categorySlug) === cat.key
+      (s) =>
+        normalizeCategoryKey(s.category) === cat.key ||
+        normalizeCategoryKey(s.categorySlug) === cat.key
     );
 
     result[cat.slug] = {
@@ -720,6 +1245,7 @@ export async function getCategoryDropdownData(): Promise<Record<string, Category
         slug: m.slug,
         episodeCount: m.episodeCount,
         thumbnail: m.thumbnail,
+        seasons: m.seasons || extractSeasonsFromEpisodes(m.episodes),
       })),
     };
   }

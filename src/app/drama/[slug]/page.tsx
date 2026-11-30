@@ -1,9 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { getSeriesBySlug, extractYouTubeId } from "../../../lib/wordpress";
+import Image from "next/image";
+import {
+  getSeriesBySlug,
+  getEpisodesPaginated,
+  getSeasonsForSeries,
+} from "../../../lib/wordpress";
+import DramaEpisodesClient from "./DramaEpisodesClient";
 
 type Props = {
   params: Promise<{ slug: string }>;
+  searchParams: Promise<{ season?: string }>;
 };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
@@ -45,8 +52,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   };
 }
 
-export default async function DramaSeriesPage({ params }: Props) {
-  const { slug } = await params;
+export default async function DramaSeriesPage({ params, searchParams }: Props) {
+  const [{ slug }, resolvedSearchParams] = await Promise.all([params, searchParams]);
+  const initialSeason = resolvedSearchParams?.season || "";
   const series = await getSeriesBySlug(slug);
 
   if (!series) {
@@ -75,6 +83,18 @@ export default async function DramaSeriesPage({ params }: Props) {
       </div>
     );
   }
+
+  const [paginatedEpisodes, seasons] = await Promise.all([
+    getEpisodesPaginated({
+      seriesSlug: series.slug,
+      season: initialSeason || undefined,
+      page: 1,
+      perPage: 12,
+    }),
+    series.seasons && series.seasons.length > 0
+      ? Promise.resolve(series.seasons)
+      : getSeasonsForSeries(series.slug, series.episodes),
+  ]);
 
   const seriesSchema = {
     "@context": "https://schema.org",
@@ -164,11 +184,13 @@ export default async function DramaSeriesPage({ params }: Props) {
             {/* Series Poster Card */}
             <div className="w-48 sm:w-56 md:w-64 flex-shrink-0 aspect-[2/3] rounded-2xl overflow-hidden shadow-2xl border border-slate-200 dark:border-white/10 relative bg-slate-900">
               {series.thumbnail ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
+                <Image
                   src={series.thumbnail}
                   alt={series.title}
-                  className="w-full h-full object-cover"
+                  fill
+                  sizes="(max-width: 640px) 192px, (max-width: 768px) 224px, 256px"
+                  className="object-cover"
+                  priority
                 />
               ) : (
                 <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-slate-900 to-black text-slate-500 font-bold text-base tracking-wider text-center p-4">
@@ -219,101 +241,15 @@ export default async function DramaSeriesPage({ params }: Props) {
         </div>
       </section>
 
-      {/* Episodes Grid Section */}
-      <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-12 lg:py-16">
-        <div className="flex items-center justify-between mb-8">
-          <div>
-            <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2.5">
-              <span className="w-1.5 h-6 bg-red-600 rounded-full inline-block" />
-              Available Episodes &amp; Media
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1">
-              Sorted newest first with latest releases at the top
-            </p>
-          </div>
-
-          <span className="text-xs font-semibold text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 px-3 py-1.5 rounded-lg">
-            {series.episodes.length} Items
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
-          {series.episodes.map((ep) => {
-            const epImg = ep._embedded?.["wp:featuredmedia"]?.[0]?.source_url;
-            const videoId = extractYouTubeId(ep.youtubeUrl || "");
-            const poster =
-              epImg ||
-              (videoId ? `https://img.youtube.com/vi/${videoId}/hqdefault.jpg` : "");
-
-            const formattedDate = ep.date
-              ? new Date(ep.date).toLocaleDateString("en-US", {
-                  month: "short",
-                  day: "numeric",
-                  year: "numeric",
-                })
-              : "Latest";
-
-            return (
-              <Link
-                key={ep.id}
-                href={`/watch/${ep.id}`}
-                className="group flex flex-col h-full bg-white dark:bg-[#111522] hover:bg-slate-50 dark:hover:bg-[#151b2c] border border-slate-200 dark:border-white/5 hover:border-red-500/50 rounded-2xl overflow-hidden shadow-sm hover:shadow-xl transition-all duration-300"
-              >
-                <div className="relative aspect-video w-full overflow-hidden bg-slate-900">
-                  {poster ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={poster}
-                      alt={ep.title?.rendered ?? "Episode thumbnail"}
-                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                      loading="lazy"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-slate-900 to-black text-slate-500 font-bold text-sm tracking-wider">
-                      DRAMIX HD
-                    </div>
-                  )}
-
-                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 backdrop-blur-[2px] transition-all duration-300 flex items-center justify-center">
-                    <div className="w-12 h-12 rounded-full bg-red-600 text-white flex items-center justify-center shadow-lg transform group-hover:scale-110 transition-transform">
-                      <svg className="w-6 h-6 ml-0.5" fill="currentColor" viewBox="0 0 24 24">
-                        <path d="M8 5v14l11-7z" />
-                      </svg>
-                    </div>
-                  </div>
-
-                  <span className="absolute top-2.5 right-2.5 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-red-600 text-white tracking-wider shadow-md">
-                    HD
-                  </span>
-                </div>
-
-                <div className="p-4 sm:p-5 flex flex-col flex-1 justify-between">
-                  <div>
-                    <h3 className="text-base font-bold text-slate-900 dark:text-white group-hover:text-red-600 dark:group-hover:text-red-400 transition-colors line-clamp-2 leading-snug">
-                      {ep.title?.rendered ?? ""}
-                    </h3>
-                  </div>
-
-                  <div className="mt-4 pt-3 border-t border-slate-100 dark:border-white/5 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                    <span className="inline-flex items-center gap-1.5">
-                      <svg className="w-3.5 h-3.5 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                      </svg>
-                      {formattedDate}
-                    </span>
-                    <span className="text-red-600 dark:text-red-400 group-hover:translate-x-1 transition-transform inline-flex items-center font-semibold">
-                      Watch
-                      <svg className="w-3.5 h-3.5 ml-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" />
-                      </svg>
-                    </span>
-                  </div>
-                </div>
-              </Link>
-            );
-          })}
-        </div>
-      </section>
+      {/* Paginated Episodes Grid Section with Season Tabs & Infinite Scroll */}
+      <DramaEpisodesClient
+        seriesSlug={series.slug}
+        initialEpisodes={paginatedEpisodes.episodes}
+        initialTotal={paginatedEpisodes.total}
+        initialHasMore={paginatedEpisodes.hasMore}
+        seasons={seasons}
+        initialSeason={initialSeason}
+      />
     </div>
   );
 }
